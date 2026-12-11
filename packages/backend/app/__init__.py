@@ -2,6 +2,7 @@ from flask import Flask, jsonify
 from .config import Settings
 from .extensions import db, jwt
 from .routes import register_routes
+from .services.privacy import is_token_revoked
 from .observability import (
     Observability,
     configure_logging,
@@ -33,6 +34,10 @@ def create_app(settings: Settings | None = None) -> Flask:
         TWILIO_AUTH_TOKEN=cfg.twilio_auth_token,
         TWILIO_WHATSAPP_FROM=cfg.twilio_whatsapp_from,
         EMAIL_FROM=cfg.email_from,
+        EXPORT_STORAGE_DIR=cfg.export_storage_dir,
+        EXPORT_TTL_HOURS=cfg.export_ttl_hours,
+        DELETION_GRACE_DAYS=cfg.deletion_grace_days,
+        DELETION_CONFIRM_HOURS=cfg.deletion_confirm_hours,
     )
 
     # Logging
@@ -44,6 +49,14 @@ def create_app(settings: Settings | None = None) -> Flask:
     # Extensions
     db.init_app(app)
     jwt.init_app(app)
+
+    # GDPR deletion workflow: once a user confirms account deletion, every
+    # refresh token issued before the confirmation is rejected here (access
+    # tokens expire within minutes on their own).
+    @jwt.token_in_blocklist_loader
+    def _token_in_blocklist(_header, payload):
+        return is_token_revoked(payload)
+
     app.extensions["observability"] = Observability()
     # CORS for local dev frontend
     CORS(app, resources={r"*": {"origins": "*"}}, supports_credentials=True)
@@ -93,6 +106,15 @@ def create_app(settings: Settings | None = None) -> Flask:
             finally:
                 conn.close()
 
+    @app.cli.command("purge-deleted-users")
+    def purge_deleted_users():
+        """Permanently erase users whose confirmed deletion is due."""
+        from .services.privacy import purge_due_deletions
+
+        with app.app_context():
+            purged = purge_due_deletions(app)
+        click.echo(f"Purged {purged} user(s).")
+
     return app
 
 
@@ -116,5 +138,52 @@ def _ensure_schema_compatibility(app: Flask) -> None:
             "Schema compatibility patch failed for users.preferred_currency"
         )
         conn.rollback()
+    try:
+        cur = conn.cursor()
+        cur.execute(_PRIVACY_SCHEMA_PATCH)
+        conn.commit()
+    except Exception:
+        app.logger.exception("Schema compatibility patch failed for privacy tables")
+        conn.rollback()
     finally:
         conn.close()
+
+
+_PRIVACY_SCHEMA_PATCH = """
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE audit_logs
+ADD COLUMN IF NOT EXISTS ip_address VARCHAR(64);
+ALTER TABLE audit_logs
+ADD COLUMN IF NOT EXISTS result VARCHAR(20) NOT NULL DEFAULT 'success';
+ALTER TABLE audit_logs
+ADD COLUMN IF NOT EXISTS details TEXT;
+CREATE TABLE IF NOT EXISTS data_exports (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status VARCHAR(20) NOT NULL DEFAULT 'ready',
+  file_name VARCHAR(255) NOT NULL,
+  checksum_sha256 VARCHAR(64) NOT NULL,
+  record_counts TEXT,
+  expires_at TIMESTAMP NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  downloaded_at TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_data_exports_user
+ON data_exports(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS deletion_requests (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  confirmation_token_hash VARCHAR(64) NOT NULL,
+  expires_at TIMESTAMP NOT NULL,
+  purge_at TIMESTAMP,
+  requested_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  confirmed_at TIMESTAMP,
+  ip_address VARCHAR(64)
+);
+CREATE INDEX IF NOT EXISTS idx_deletion_requests_user
+ON deletion_requests(user_id, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_deletion_requests_purge
+ON deletion_requests(status, purge_at);
+"""

@@ -12,6 +12,7 @@ tags:
   - name: Bills
   - name: Reminders
   - name: Insights
+  - name: Privacy
 paths:
   /auth/register:
     post:
@@ -475,6 +476,202 @@ paths:
                   wants: 360
                   savings: 240
                 tips: ["Cap dining spend to 80% of last month", "Automate weekly transfer to savings"]
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /privacy/export:
+    post:
+      summary: Request PII export package
+      tags: [Privacy]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201':
+          description: Export package generated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  status: { type: string, enum: [ready, expired] }
+                  created_at: { type: string, format: date-time }
+                  expires_at: { type: string, format: date-time }
+                  downloaded_at: { type: string, format: date-time, nullable: true }
+                  checksum_sha256: { type: string }
+                  download_url: { type: string }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Too many export requests
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /privacy/exports:
+    get:
+      summary: List my export packages
+      tags: [Privacy]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: List of exports
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    status: { type: string }
+                    created_at: { type: string, format: date-time }
+                    expires_at: { type: string, format: date-time }
+                    checksum_sha256: { type: string }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /privacy/export/{export_id}:
+    get:
+      summary: Download my export package
+      tags: [Privacy]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: export_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Export file (application/json)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Export not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '410':
+          description: Export expired
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /privacy/delete:
+    post:
+      summary: Request account deletion (step 1)
+      tags: [Privacy]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201':
+          description: Deletion request created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: integer }
+                  confirmation_token: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  message: { type: string }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: Already deleted or an active request exists
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Too many deletion requests
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /privacy/delete/confirm:
+    post:
+      summary: Confirm account deletion (step 2)
+      tags: [Privacy]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id, confirmation_token, password]
+              properties:
+                request_id: { type: integer }
+                confirmation_token: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Deletion confirmed; data deactivated now, purged after grace period
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+                  purge_at: { type: string, format: date-time }
+                  message: { type: string }
+        '400':
+          description: Missing fields, expired or invalid confirmation token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: Password did not match
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Deletion request not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: Request is not pending
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /privacy/delete/status:
+    get:
+      summary: Get latest deletion request status
+      tags: [Privacy]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Deletion request state (status 'none' when absent)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [none, pending, confirmed, purged] }
+                  request_id: { type: integer, nullable: true }
+                  requested_at: { type: string, format: date-time, nullable: true }
+                  confirmed_at: { type: string, format: date-time, nullable: true }
+                  purge_at: { type: string, format: date-time, nullable: true }
+                  deleted: { type: string, format: date-time, nullable: true }
         '401':
           description: Unauthorized
           content:

@@ -66,7 +66,14 @@ OpenAPI: `backend/app/openapi.yaml`
 - Bills: CRUD `/bills`, pay/mark `/bills/{id}/pay`
 - Reminders: CRUD `/reminders`, trigger `/reminders/run`
 - Insights: `/insights/monthly`, `/insights/budget-suggestion`
+- Privacy: `POST /privacy/export`, `GET /privacy/exports`, `GET /privacy/export/{id}`, `POST /privacy/delete`, `POST /privacy/delete/confirm`, `GET /privacy/delete/status`
 
+## Data Privacy (GDPR Export & Deletion)
+- Export (portability): `POST /privacy/export` builds a JSON package of everything we hold for the user (profile, categories, expenses, recurring expenses, bills, reminders, ad impressions, subscriptions, recent privacy audit logs), stores it on disk with 0600 permissions plus a sha256 checksum, and returns a download URL valid for 24h. `GET /privacy/exports` lists packages; `GET /privacy/export/{id}` downloads one. Expired packages are deleted and answered with 410.
+- Deletion (two-step): `POST /privacy/delete` creates a pending request and a one-time confirmation token (stored hashed, 24h expiry). `POST /privacy/delete/confirm` requires the request id, the token and the account password; on success the user is soft-deleted immediately (`users.deleted_at`), all sessions and refresh tokens are revoked, cached data is cleared, and a hard purge is scheduled after a 30-day grace period. `GET /privacy/delete/status` shows the latest request. Login is rejected for deleted accounts.
+- Audit trail: every privacy action writes an `audit_logs` row with the actor, action, IP address, result (success/failure reason) and a JSON details field.
+- Purge: run `flask --app app purge-deleted-users` (or schedule it) to hard-delete confirmed users and all dependent records. Audit rows are retained with `user_id` nulled for compliance.
+- Retention: export files live under `EXPORT_STORAGE_DIR` (default `data/exports`) for `EXPORT_TTL_HOURS`; offline/DB backups should be purged on the same grace-period policy.
 ## MVP UI/UX Plan
 - Auth screens: register/login.
 - Dashboard:

@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     email_from: str | None = None
     smtp_url: str | None = None  # e.g. smtp+ssl://user:pass@mail:465
 
+    # GDPR privacy workflow (issue #76)
+    export_storage_dir: str = Field(default="data/exports")
+    export_ttl_hours: int = Field(default=24)
+    deletion_grace_days: int = Field(default=30)
+    deletion_confirm_hours: int = Field(default=24)
+
     # pydantic-settings v2 configuration
     model_config = SettingsConfigDict(
         env_file=".env",

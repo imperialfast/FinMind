@@ -59,6 +59,9 @@ def login():
     if not user or not check_password_hash(user.password_hash, password):
         logger.warning("Login failed for email=%s", email)
         return jsonify(error="invalid credentials"), 401
+    if user.deleted_at is not None:
+        logger.info("Login rejected: account pending deletion user_id=%s", user.id)
+        return jsonify(error="account deleted"), 401
     access = create_access_token(identity=str(user.id))
     refresh = create_refresh_token(identity=str(user.id))
     _store_refresh_session(refresh, str(user.id))

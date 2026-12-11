@@ -121,5 +121,42 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   id SERIAL PRIMARY KEY,
   user_id INT REFERENCES users(id) ON DELETE SET NULL,
   action VARCHAR(100) NOT NULL,
+  result VARCHAR(20) NOT NULL DEFAULT 'success',
+  ip_address VARCHAR(64),
+  details TEXT,
   created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+-- GDPR privacy workflow (issue #76)
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+
+CREATE TABLE IF NOT EXISTS data_exports (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status VARCHAR(20) NOT NULL DEFAULT 'ready',
+  file_name VARCHAR(255) NOT NULL,
+  checksum_sha256 VARCHAR(64) NOT NULL,
+  record_counts TEXT,
+  expires_at TIMESTAMP NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  downloaded_at TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_data_exports_user
+ON data_exports(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS deletion_requests (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  confirmation_token_hash VARCHAR(64) NOT NULL,
+  expires_at TIMESTAMP NOT NULL,
+  purge_at TIMESTAMP,
+  requested_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  confirmed_at TIMESTAMP,
+  ip_address VARCHAR(64)
+);
+CREATE INDEX IF NOT EXISTS idx_deletion_requests_user
+ON deletion_requests(user_id, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_deletion_requests_purge
+ON deletion_requests(status, purge_at);
